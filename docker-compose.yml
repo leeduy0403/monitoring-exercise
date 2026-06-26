@@ -1,0 +1,173 @@
+services:
+  node1:
+    build: ./backend
+    image: agri-backend
+    environment:
+      NODE_NAME: "Node 1"
+      NODE_RESPONSE: "1"
+      KEYSTORE_PASSWORD: changeit
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 256m
+    healthcheck:
+      test: ["CMD", "curl", "-kf", "https://localhost:8443/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  node2:
+    build: ./backend
+    image: agri-backend
+    depends_on:
+      node1:
+        condition: service_started
+    environment:
+      NODE_NAME: "Node 2"
+      NODE_RESPONSE: "Cận thị"
+      KEYSTORE_PASSWORD: changeit
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 512m
+    healthcheck:
+      test: ["CMD", "curl", "-kf", "https://localhost:8443/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  node3:
+    build: ./backend
+    image: agri-backend
+    depends_on:
+      node1:
+        condition: service_started
+    environment:
+      NODE_NAME: "Node 3"
+      NODE_RESPONSE: "3"
+      KEYSTORE_PASSWORD: changeit
+    deploy:
+      resources:
+        limits:
+          cpus: "0.75"
+          memory: 768m
+    healthcheck:
+      test: ["CMD", "curl", "-kf", "https://localhost:8443/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  frontend:
+    build: ./frontend
+
+  lb:
+    build: ./lb
+    ports:
+      - "8000:443"
+      - "80:80"
+    depends_on:
+      - node1
+      - node2
+      - node3
+      - frontend
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./monitoring/prometheus/alert.rules.yml:/etc/prometheus/alert.rules.yml
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards
+      - grafana_data:/var/lib/grafana
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    ports:
+      - "9093:9093"
+    environment:
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID}
+    volumes:
+      - ./monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml.tmp
+    entrypoint: |
+      /bin/sh -c '
+      sed -e "s/TELEGRAM_BOT_TOKEN_PLACEHOLDER/$${TELEGRAM_BOT_TOKEN}/g" \
+          -e "s/TELEGRAM_CHAT_ID_PLACEHOLDER/$${TELEGRAM_CHAT_ID}/g" \
+          /etc/alertmanager/alertmanager.yml.tmp > /etc/alertmanager/alertmanager.yml && \
+      exec /bin/alertmanager --config.file=/etc/alertmanager/alertmanager.yml --storage.path=/alertmanager
+      '
+    restart: unless-stopped
+
+  nginx-exporter:
+    image: nginx/nginx-prometheus-exporter:1.3.0
+    command:
+      - --nginx.scrape-uri=https://lb:443/metrics
+      - --no-nginx.ssl-verify
+    ports:
+      - "9113:9113"
+    depends_on:
+      - lb
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.47.2
+    privileged: true
+    devices:
+      - /dev/kmsg
+    ports:
+      - "8089:8080"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - docker_root:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+
+  traffic-generator:
+    image: curlimages/curl:8.6.0
+    entrypoint: >
+      /bin/sh -c "
+      while true; do
+        SCENARIO=$$(($$(od -An -N2 -i /dev/urandom) % 4 + 1))
+        case $$SCENARIO in
+          1) curl -sk -o /dev/null -D - https://lb:443/api | grep -i 'x-node' || true ;;
+          2) curl -sk -o /dev/null -D - --cookie 'name=Cuong Thieu' https://lb:443/api | grep -i 'x-node' || true ;;
+          3) curl -sk -o /dev/null -D - -H 'X-Load-Balancer: weighted' https://lb:443/api | grep -i 'x-node' || true ;;
+          4) DELAY=$$(($$(od -An -N2 -i /dev/urandom) % 700 + 100)) && curl -sk -o /dev/null -D - https://lb:443/api?delay=$$DELAY | grep -i 'x-node' || true ;;
+          5) curl -sk -o /dev/null -D - https://lb:443/api?err=500 | grep -i 'x-node' || true ;;
+        esac
+        sleep 0.1
+      done
+      "
+    depends_on:
+      - lb
+    restart: unless-stopped
+
+volumes:
+  prometheus_data:
+  grafana_data:
+  docker_root:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /var/lib/docker
+
+
+

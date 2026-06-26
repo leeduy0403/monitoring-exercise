@@ -1,0 +1,38 @@
+groups:
+  - name: agri_monitoring_alerts
+    rules:
+      - alert: InstanceDown
+        expr: up == 0
+        for: 10s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Dịch vụ {{ $labels.instance }} bị sập"
+          description: "Target {{ $labels.instance }} của job {{ $labels.job }} đã ngừng hoạt động trong hơn 10 giây."
+
+      - alert: ContainerHighCpu
+        expr: (sum(rate(container_cpu_usage_seconds_total{container_label_com_docker_compose_service!=""}[1m])) by (container_label_com_docker_compose_service) / (container_spec_cpu_quota{container_label_com_docker_compose_service!=""} > 0 / container_spec_cpu_period{container_label_com_docker_compose_service!=""})) * 100 > 80
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Container {{ $labels.container_label_com_docker_compose_service }} quá tải CPU"
+          description: "Container {{ $labels.container_label_com_docker_compose_service }} đang sử dụng hơn 80% giới hạn CPU cho phép trong 30 giây."
+
+      - alert: ContainerHighMemory
+        expr: (container_memory_rss{container_label_com_docker_compose_service!=""} / (container_spec_memory_limit_bytes{container_label_com_docker_compose_service!=""} > 0)) * 100 > 80
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Container {{ $labels.container_label_com_docker_compose_service }} quá tải RAM"
+          description: "Container {{ $labels.container_label_com_docker_compose_service }} đang sử dụng hơn 80% giới hạn bộ nhớ RAM cho phép trong 30 giây."
+
+      - alert: HighHttp5xxErrorRate
+        expr: (sum(rate(http_server_requests_seconds_count{status=~"5.."}[1m])) / sum(rate(http_server_requests_seconds_count[1m]))) * 100 > 5
+        for: 15s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Tỷ lệ lỗi HTTP 5xx cao trên backend"
+          description: "Tỷ lệ lỗi HTTP 5xx vượt quá 5% tổng số request nhận được trong 15 giây vừa qua."

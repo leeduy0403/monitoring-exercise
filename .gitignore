@@ -1,0 +1,15 @@
+# Environment & secrets
+.env
+store/.env
+**/.env
+**/.env.local
+
+node_modules/
+target/
+*.p12
+lb/certs/
+frontend/certs/
+.DS_Store
+*.log
+dist/
+*:Zone.Identifier
